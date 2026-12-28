@@ -32,7 +32,7 @@ public class MainActivity extends Activity {
  private LoudnessEnhancer loudness;
  private TextureView texture;
  private boolean extracting, fullscreen, locked;
- private TextView title, unlock;
+ private TextView title, unlock, screenMode; private int mode=0;
  private HorizontalScrollView scroll;
  private android.widget.FrameLayout playerHost;
  private int orientation=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
@@ -53,20 +53,28 @@ public class MainActivity extends Activity {
  scroll=new HorizontalScrollView(this);bar=new LinearLayout(this);bar.setOrientation(1);scroll.setFillViewport(true);
  LinearLayout.LayoutParams area=new LinearLayout.LayoutParams(-1,dp(220));root.addView(scroll,area);scroll.addView(bar);
  addButton("Open video",this::pick);addButton("Playback speed",this::speed);addButton("Audio / subtitles",this::tracks);addButton("AI & resources",this::resources);addButton("Generate subtitles (video)",this::subtitleVideo);addButton("Import WAV subtitles",this::subtitlePick);addButton("Retry playback",this::retry);addButton("Portrait lock",()->setDisplay(true,true,android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));addButton("Normal mode",()->setDisplay(false,false,android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED));addButton("Fullscreen",()->setDisplay(!fullscreen,false,android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED));
- setContentView(root);
+ screenMode=new TextView(this);screenMode.setTextSize(13);screenMode.setGravity(Gravity.CENTER);screenMode.setTextColor(0xffff81be);screenMode.setPadding(dp(12),dp(7),dp(12),dp(7));screenMode.setBackground(shape(0xee27222c));
+ android.widget.FrameLayout overlay=new android.widget.FrameLayout(this);overlay.setClipChildren(false);overlay.setClipToPadding(false);
+ root.removeView(playerHost);root.addView(overlay,2,new LinearLayout.LayoutParams(-1,0,1));overlay.addView(playerHost,new android.widget.FrameLayout.LayoutParams(-1,-1));
+ android.widget.FrameLayout.LayoutParams mp=new android.widget.FrameLayout.LayoutParams(-2,dp(40),Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);mp.bottomMargin=dp(8);overlay.addView(screenMode,mp);
+ screenMode.setOnClickListener(v->applyMode(mode==0?1:mode==1?2:0));screenMode.setOnLongClickListener(v->{applyMode(0);return true;});
+ setContentView(root);applyMode(0);
  player.addListener(new Player.Listener(){@Override public void onVideoSizeChanged(VideoSize size){if(size.height>0)frame.setAspectRatio(size.width*size.pixelWidthHeightRatio/size.height);}@Override public void onAudioSessionIdChanged(int id){applyEnhancement();}@Override public void onPlayerError(PlaybackException e){if(!retried&&current!=null){retried=true;status.setText("Playback interrupted — retrying once");player.prepare();player.play();}else status.setText("Playback failed: "+e.getErrorCodeName()+". Try another format or reopen the file.");}});
  }
- private void setDisplay(boolean full,boolean lock,int orient){
-  fullscreen=full;locked=lock;orientation=orient;
-  if(orient!=android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)setRequestedOrientation(orient);
-  else setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-  title.setVisibility(full?View.GONE:View.VISIBLE);status.setVisibility(full?View.GONE:View.VISIBLE);scroll.setVisibility(full?View.GONE:View.VISIBLE);
-  view.setUseController(!lock);if(lock)view.hideController();else view.showController();
-  unlock.setVisibility(lock?View.VISIBLE:View.GONE);
-  if(full)getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
-  else getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+ private void applyMode(int next){
+ mode=next; fullscreen=next!=0; locked=fullscreen;
+ int orient=next==1?android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT:next==2?android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR:android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+ setRequestedOrientation(orient);
+ title.setVisibility(fullscreen?View.GONE:View.VISIBLE);status.setVisibility(fullscreen?View.GONE:View.VISIBLE);scroll.setVisibility(fullscreen?View.GONE:View.VISIBLE);
+ view.setUseController(!fullscreen);if(fullscreen)view.hideController();else view.showController();unlock.setVisibility(View.GONE);
+ screenMode.setText(next==1?"▣  PORTRAIT LOCK":next==2?"⟳  AUTO ROTATE":"□  NORMAL");
+ screenMode.setContentDescription(next==1?"Portrait lock. Tap for auto rotate":next==2?"Auto rotate. Tap for normal mode":"Normal mode. Tap for portrait lock");
+ screenMode.bringToFront();
+ int flags=fullscreen?View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN:View.SYSTEM_UI_FLAG_VISIBLE;
+ getWindow().getDecorView().setSystemUiVisibility(flags);
  }
- @Override public void onBackPressed(){if(fullscreen){setDisplay(false,false,android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);}else super.onBackPressed();}
+ private void setDisplay(boolean full,boolean lock,int orient){applyMode(lock?1:full?2:0);}
+ @Override public void onBackPressed(){if(fullscreen){applyMode(0);}else super.onBackPressed();}
  private void pick(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("video/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,PICK);}
  @Override protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(c==RESULT_OK&&d!=null&&d.getData()!=null&&r==WAV){if(!prefs.getBoolean(modules[0],false)){status.setText("Enable Subtitle AI in resources first");return;}Uri video=current;ai.transcribe(d.getData(),s->{if(isFinishing()||isDestroyed())return;if(video==null||!video.equals(current)){status.setText("Video changed; subtitles not attached");return;}if(s.startsWith("OK:")){Uri sub=Uri.fromFile(ai.output());MediaItem.SubtitleConfiguration sc=new MediaItem.SubtitleConfiguration.Builder(sub).setMimeType("application/x-subrip").setLanguage("en").setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build();long pos=player.getCurrentPosition();boolean playing=player.getPlayWhenReady();player.setMediaItem(new MediaItem.Builder().setUri(video).setSubtitleConfigurations(java.util.Collections.singletonList(sc)).build());player.prepare();player.seekTo(pos);player.setPlayWhenReady(playing);status.setText("Generated English subtitles attached");}else status.setText(s);});return;}if(c==RESULT_OK&&d!=null&&d.getData()!=null&&r==MODEL){ai.install(d.getData(),s->{if(!isFinishing()&&!isDestroyed())status.setText(s);});return;}if(r==PICK&&c==RESULT_OK&&d!=null&&d.getData()!=null){current=d.getData();try{getContentResolver().takePersistableUriPermission(current,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException ignored){}retried=false;player.setMediaItem(MediaItem.fromUri(current));player.prepare();player.play();status.setText("Playing local video");}}
  private void retry(){if(current==null){pick();return;}retried=true;player.prepare();player.play();status.setText("Retry requested");}
