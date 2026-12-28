@@ -1,21 +1,55 @@
 package com.obsidian.omega;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.os.Bundle;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.view.*;
 import android.widget.*;
-import android.view.Gravity;
+import androidx.media3.common.*;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.ui.PlayerView;
-import androidx.media3.common.MediaItem;
+
 public class MainActivity extends Activity {
  private ExoPlayer player;
+ private PlayerView view;
+ private LinearLayout root,bar;
+ private TextView status;
+ private SharedPreferences prefs;
+ private Uri current;
+ private boolean retried=false;
  private static final int PICK=101;
- @Override public void onCreate(Bundle b){super.onCreate(b);
- LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(0xff101014);
- Button open=new Button(this);open.setText("OBSIDIAN Ω — Open video");root.addView(open);
- PlayerView view=new PlayerView(this);player=new ExoPlayer.Builder(this).build();view.setPlayer(player);root.addView(view,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
- open.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("video/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,PICK);}); }
- @Override protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r==PICK&&c==RESULT_OK&&d!=null&&d.getData()!=null){player.setMediaItem(MediaItem.fromUri(d.getData()));player.prepare();player.play();}}
+ private final int bg=0xff101014, panel=0xff1b1b24, accent=0xffb94c63;
+ private final String[] modules={"Subtitle AI","Audio enhancement","Video enhancement"};
+ private int dp(int n){return (int)(n*getResources().getDisplayMetrics().density);}
+ private GradientDrawable shape(int c){GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(dp(14));return d;}
+ private TextView text(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(Color.WHITE);t.setPadding(dp(12),dp(10),dp(12),dp(10));return t;}
+ private Button button(String s,Runnable action){Button b=new Button(this);b.setText(s);b.setTextColor(Color.WHITE);b.setAllCaps(false);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(accent));b.setOnClickListener(v->action.run());return b;}
+ private void addButton(String s,Runnable r){Button b=button(s,r);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(48));p.setMargins(dp(12),dp(4),dp(12),dp(4));bar.addView(b,p);}
+ @Override public void onCreate(Bundle b){super.onCreate(b);prefs=getSharedPreferences("omega",MODE_PRIVATE);
+ root=new LinearLayout(this);root.setOrientation(1);root.setBackgroundColor(bg);
+ TextView title=text("OBSIDIAN Ω",25);title.setTextColor(0xffff7890);root.addView(title);
+ status=text("Open a local video to begin",14);root.addView(status);
+ view=new PlayerView(this);player=new ExoPlayer.Builder(this).build();view.setPlayer(player);view.setKeepContentOnPlayerReset(true);
+ root.addView(view,new LinearLayout.LayoutParams(-1,0,1));
+ HorizontalScrollView scroll=new HorizontalScrollView(this);bar=new LinearLayout(this);bar.setOrientation(1);scroll.setFillViewport(true);
+ LinearLayout.LayoutParams area=new LinearLayout.LayoutParams(-1,dp(220));root.addView(scroll,area);scroll.addView(bar);
+ addButton("Open video",this::pick);addButton("Playback speed",this::speed);addButton("Audio / subtitles",this::tracks);addButton("AI & resources",this::resources);addButton("Retry playback",this::retry);addButton("Fullscreen",()->{getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);});
+ setContentView(root);
+ player.addListener(new Player.Listener(){@Override public void onPlayerError(PlaybackException e){if(!retried&&current!=null){retried=true;status.setText("Playback interrupted — retrying once");player.prepare();player.play();}else status.setText("Playback failed: "+e.getErrorCodeName()+". Try another format or reopen the file.");}});
+ }
+ private void pick(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("video/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,PICK);}
+ @Override protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r==PICK&&c==RESULT_OK&&d!=null&&d.getData()!=null){current=d.getData();try{getContentResolver().takePersistableUriPermission(current,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException ignored){}retried=false;player.setMediaItem(MediaItem.fromUri(current));player.prepare();player.play();status.setText("Playing local video");}}
+ private void retry(){if(current==null){pick();return;}retried=true;player.prepare();player.play();status.setText("Retry requested");}
+ private void speed(){String[] names={"0.5×","0.75×","1×","1.25×","1.5×","2×"};float[] rates={.5f,.75f,1f,1.25f,1.5f,2f};new AlertDialog.Builder(this).setTitle("Playback speed").setSingleChoiceItems(names,-1,(d,i)->{player.setPlaybackSpeed(rates[i]);d.dismiss();}).show();}
+ private void tracks(){java.util.ArrayList<String> names=new java.util.ArrayList<>();java.util.ArrayList<Tracks.Group> groups=new java.util.ArrayList<>();java.util.ArrayList<Integer> indices=new java.util.ArrayList<>();names.add("Disable subtitles");groups.add(null);indices.add(0);
+ for(Tracks.Group g:player.getCurrentTracks().getGroups()){int type=g.getType();if(type!=C.TRACK_TYPE_AUDIO&&type!=C.TRACK_TYPE_TEXT)continue;for(int i=0;i<g.length;i++){if(!g.isTrackSupported(i))continue;Format f=g.getTrackFormat(i);names.add((type==C.TRACK_TYPE_AUDIO?"Audio: ":"Subtitle: ")+(f.language==null?"Unknown":f.language)+" "+(i+1));groups.add(g);indices.add(i);}}
+ new AlertDialog.Builder(this).setTitle("Audio & subtitles").setItems(names.toArray(new String[0]),(d,i)->{TrackSelectionParameters.Builder p=player.getTrackSelectionParameters().buildUpon();if(groups.get(i)==null){p.clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT,true);}else{Tracks.Group g=groups.get(i);p.setTrackTypeDisabled(g.getType(),false).setOverrideForType(new TrackSelectionOverride(g.getMediaTrackGroup(),indices.get(i)));}player.setTrackSelectionParameters(p.build());}).show();}
+ private void resources(){LinearLayout l=new LinearLayout(this);l.setPadding(dp(16),dp(8),dp(16),dp(8));l.setOrientation(1);TextView info=text("Resource dashboard\nAI engines: not installed\nSwitches save preferences only. No AI processing is active.\nFree app storage: "+getFilesDir().getUsableSpace()/1048576+" MB",14);info.setBackground(shape(panel));l.addView(info);
+ for(String m:modules){Switch s=new Switch(this);s.setText(m+" (placeholder)");s.setTextColor(Color.WHITE);s.setChecked(prefs.getBoolean(m,false));s.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean(m,on).apply());l.addView(s);}
+ new AlertDialog.Builder(this).setTitle("AI & resources").setView(l).setPositiveButton("Close",null).show();}
  @Override protected void onDestroy(){if(player!=null)player.release();super.onDestroy();}
 }
